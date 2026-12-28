@@ -187,14 +187,14 @@ function readQuery() {
 }
 
 function sugCard(s, slot) {
-  const tag = { asis: 'מסלול מוכן', changed: 'מסלול מוכן עם שינוי קל', map: 'לולאה חדשה משבילי המפה' }[s.kind];
+  const tag = { asis: 'מסלול מוכן', changed: 'מסלול מוכן עם שינוי קל', map: 'מסלול מעגלי חדש משבילי המפה' }[s.kind];
   const facts = `${s.km.toFixed(1)} ק"מ · ${s.gain} מ' טיפוס · ${s.diff} · ${s.type}${s.drive != null ? ` · ${s.drive} דק' נסיעה` : ''}`;
   const bar = s.byKind ? `<div class="bar">${s.byKind.map((m, i) => m > 0 ? `<i style="width:${(m / s.km / 10).toFixed(1)}%;background:${['#a0522d', '#d4a35c', '#7cb342', '#9e9e9e'][i]}" title="${esc(s.kinds[i])}"></i>` : '').join('')}</div><p>${s.byKind.map((m, i) => m > 0 ? `${esc(s.kinds[i])} ${Math.round(m / s.km / 10)}%` : '').filter(Boolean).join(' · ')}</p>` : '';
   return `<div class="sug" data-slot="${slot}"><span class="tag ${s.kind === 'map' ? 'k3' : ''}">${slot + 1}. ${tag}</span><h4>${esc(s.title)}</h4><p>${esc(facts)}</p><p>${esc(s.parts)}</p>${s.outOfRange ? '<p>קצת מחוץ לטווח שביקשת, זה הכי קרוב שמצאתי.</p>' : ''}${bar}<div class="acts"><button class="ghost" data-act="show">להציג</button><button class="primary" data-act="ride">לרכוב</button><a class="btn ghost" target="_blank" rel="noopener" href="https://waze.com/ul?ll=${s.r.pts[0].lat.toFixed(6)},${s.r.pts[0].lon.toFixed(6)}&navigate=yes">Waze</a></div></div>`;
 }
 
 let sugs = [];
-function renderSugs() { $('suggestions').innerHTML = sugs.map((s, i) => s.pending ? `<div class="sug"><span class="tag k3">${i + 1}. לולאה חדשה משבילי המפה</span><p id="mapProgress">${esc(s.pending)}</p></div>` : s.none ? `<div class="sug"><span class="tag">${i + 1}</span><p>${esc(s.none)}</p></div>` : sugCard(s, i)).join('') }
+function renderSugs() { $('suggestions').innerHTML = sugs.map((s, i) => s.pending ? `<div class="sug"><span class="tag k3">${i + 1}. מסלול מעגלי חדש משבילי המפה</span><p id="mapProgress">${esc(s.pending)}</p></div>` : s.none ? `<div class="sug"><span class="tag">${i + 1}</span><p>${esc(s.none)}</p></div>` : sugCard(s, i)).join('') }
 
 function sugItem(s) { return { name: s.title, sub: s.parts, r: s.r, src: 'built' } }
 
@@ -221,7 +221,7 @@ async function suggest(again) {
     const pick = inReg[(variant * 3) % Math.max(1, inReg.length)];
     o = pick ? { lat: pick.r.pts[0].lat, lon: pick.r.pts[0].lon } : null;
   }
-  if (!o) { sugs[2] = { none: 'צריך נקודת התחלה בשביל לולאה מהמפה.' }; renderSugs(); return }
+  if (!o) { sugs[2] = { none: 'צריך נקודת התחלה בשביל מסלול מעגלי מהמפה.' }; renderSugs(); return }
   const known = [];
   for (const lr of lib) {
     const p0 = lr.r.pts[0];
@@ -241,14 +241,21 @@ async function suggest(again) {
       const gOff = q.maxGain != null && r.gain > q.maxGain ? r.gain - q.maxGain : 0;
       return { l, r, km, gOff, score: l.score + gOff / 40 };
     }).filter(c => !q.diff || difficulty(c.km, c.r.gain) === q.diff).sort((a, b) => a.score - b.score);
-    const c = cands.find(c => c.gOff === 0) || cands[0];
-    if (!c) { sugs[2] = { none: 'לא מצאתי לולאה משבילי המפה בטווח הזה. אפשר לשנות את הק"מ.' }; renderSugs(); return }
-    const drive = q.lat != null ? driveMin(q.lat, q.lon, c.r.pts[0].lat, c.r.pts[0].lon) : null;
-    const knownPct = Math.round(c.l.known * 100);
-    sugs[2] = {
-      kind: 'map', title: 'לולאה משבילי המפה', parts: knownPct > 0 ? `${knownPct}% על קטעים של מסלולים מוכרים, השאר שבילים מהמפה` : 'כולה משבילים מהמפה',
-      r: c.r, km: c.km, gain: Math.round(c.r.gain), diff: difficulty(c.km, c.r.gain), type: 'מעגלי', drive, byKind: c.l.byKind, kinds: m.kinds, outOfRange: c.gOff > 0
-    };
+    // up to three loops that fit the km range and the climb limit; when none fits, the closest one
+    const fit = cands.filter(c => c.gOff === 0 && c.km >= q.minKm && c.km <= q.maxKm).slice(0, 3);
+    const pick = fit.length ? fit : cands.slice(0, 1);
+    if (!pick.length) { sugs[2] = { none: 'לא מצאתי מסלול מעגלי משבילי המפה בטווח הזה. אפשר לשנות את הק"מ.' }; renderSugs(); return }
+    sugs.length = 2;
+    pick.forEach((c, k) => {
+      const drive = q.lat != null ? driveMin(q.lat, q.lon, c.r.pts[0].lat, c.r.pts[0].lon) : null;
+      const knownPct = Math.round(c.l.known * 100);
+      sugs.push({
+        kind: 'map', title: pick.length > 1 ? `מסלול מעגלי משבילי המפה ${k + 1}` : 'מסלול מעגלי משבילי המפה',
+        parts: knownPct > 0 ? `${knownPct}% על קטעים של מסלולים מוכרים, השאר שבילים מהמפה` : 'כולו משבילים מהמפה',
+        r: c.r, km: c.km, gain: Math.round(c.r.gain), diff: difficulty(c.km, c.r.gain), type: 'מעגלי', drive, byKind: c.l.byKind, kinds: m.kinds,
+        outOfRange: !fit.length
+      });
+    });
     renderSugs();
   };
   worker.postMessage({ lat: o.lat, lon: o.lon, minM: q.minKm * 1000, maxM: q.maxKm * 1000, minGain: 0, maxGain: q.maxGain, variant, known, prefer: [...query.kinds].map(Number) });

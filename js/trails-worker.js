@@ -374,7 +374,7 @@ self.onmessage = async ev => {
       self.postMessage({ progress: 'טוען שבילים מהמפה', done, of: list.length });
     }
     if (!ways.length) { self.postMessage({ error: 'לא הצלחתי לטעון שבילים מהמפה באזור הזה. צריך חיבור לאינטרנט.' }); return }
-    self.postMessage({ progress: 'מחפש לולאה יפה' });
+    self.postMessage({ progress: 'מחפש מסלול מעגלי יפה' });
     const g = new Graph(ways);
     // trails that known routes use are preferred (cost x0.55)
     if (q.known?.length) {
