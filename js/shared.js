@@ -165,6 +165,51 @@ async function patch(id, fields, field) {
   await sync();
 }
 
+// ---------- rochvim-kavuh routes: on the server for group members only (their permission for this group, 30.12.2026) ----------
+// Never in the public site's files. Kept on the phone after the first load; loaded again only when pack/_meta changes.
+let pdb;
+function packDb() {
+  return pdb ||= new Promise((ok, bad) => {
+    const r = indexedDB.open('bike-pack', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('routes', { keyPath: 'id' });
+    r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error);
+  });
+}
+async function packTx(mode, fn) {
+  const d = await packDb();
+  return new Promise((ok, bad) => {
+    const t = d.transaction('routes', mode), st = t.objectStore('routes'); let out;
+    const req = fn(st); if (req) req.onsuccess = () => { out = req.result };
+    t.oncomplete = () => ok(out); t.onerror = () => bad(t.error);
+  });
+}
+/** the pack kept on this phone: {id, name, region, km, gain, pts:[[lat,lon,ele]...]} */
+export async function packRoutes() { if (!isJoined()) return []; try { return await packTx('readonly', s => s.getAll()) || [] } catch { return [] } }
+
+/** loads the pack from the server when it changed; returns how many routes came */
+export async function syncPack() {
+  if (!ENABLED || !isJoined()) return 0;
+  const m = await call('/pack/_meta', null, 'GET');
+  if (m.status === 404) return 0;
+  if (!m.json) throw new Error('אין חיבור לשרת המסלולים (' + m.status + ')');
+  const version = +m.json.fields.version.integerValue;
+  if (version === meta.get('packVersion', 0) && (await packRoutes()).length) return 0;
+  const got = []; let page = '';
+  do {
+    const r = await call('/pack?pageSize=200' + (page ? '&pageToken=' + encodeURIComponent(page) : ''), null, 'GET');
+    if (!r.json) throw new Error('אין חיבור לשרת המסלולים (' + r.status + ')');
+    for (const d of r.json.documents || []) {
+      const id = d.name.split('/').pop(), f = d.fields;
+      if (id.startsWith('_')) continue;
+      got.push({ id, name: f.name.stringValue, region: f.region?.stringValue || '', km: num(f.km), gain: +f.gain.integerValue, pts: decode(f.pts.stringValue) });
+    }
+    page = r.json.nextPageToken || '';
+  } while (page);
+  await packTx('readwrite', st => { st.clear(); for (const x of got) st.put(x) });
+  meta.set('packVersion', version);
+  return got.length;
+}
+
 // ---------- helpers ----------
 const S = v => ({ stringValue: v }), I = v => ({ integerValue: String(v) }), D = v => ({ doubleValue: v });
 const num = v => v ? +(v.doubleValue ?? v.integerValue ?? 0) : 0;

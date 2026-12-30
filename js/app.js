@@ -2,10 +2,11 @@ import { dist, analyze, difficulty, driveMin, colorRuns, gradeRuns, gradeColor, 
 import { candidates, label, SRC_HE } from './builder.js';
 import * as G from './shared.js';
 SRC_HE.shared = 'הקבוצה';
+SRC_HE.rochvim = 'רוכבים קבוע';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const SRC_COLOR = { shared: '#00897b', mine: '#e4572e', kkl: '#2e7d32', osm: '#1565c0', imported: '#8e24aa', built: '#8e24aa', ride: '#6d4c41' };
+const SRC_COLOR = { shared: '#00897b', rochvim: '#6a1b9a', mine: '#e4572e', kkl: '#2e7d32', osm: '#1565c0', imported: '#8e24aa', built: '#8e24aa', ride: '#6d4c41' };
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d } catch { return d } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true } catch { toast('אין מקום לשמור בטלפון'); return false } }
@@ -391,13 +392,16 @@ async function stopRide() {
 // ---------- the group's shared routes (Firebase; off until the server values are in shared.js) ----------
 async function addGroupToLib() {
   if (!G.ENABLED || !G.isJoined()) return;
-  const gr = await G.routes();
-  lib = lib.filter(l => l.src !== 'shared').concat(gr.map(g => ({ id: 'g_' + g.id, gid: g.id, byUid: g.byUid, name: g.name, km: g.km, gain: g.gain,
+  const gr = await G.routes(), pk = await G.packRoutes();
+  const reg = r => r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  lib = lib.filter(l => l.src !== 'shared' && l.src !== 'rochvim').concat(pk.map(p => ({ id: 'p_' + p.id, name: p.name, km: p.km, gain: p.gain,
+    region: p.region, src: 'rochvim', r: analyze(p.pts.map(q => ({ lat: q[0], lon: q[1], ele: q[2] }))),
+    generic: new RegExp('^' + reg(p.region) + ' \\d+$').test(p.name) }))).concat(gr.map(g => ({ id: 'g_' + g.id, gid: g.id, byUid: g.byUid, name: g.name, km: g.km, gain: g.gain,
     region: 'הקבוצה · ' + (g.by || ''), src: 'shared', r: analyze(g.pts.map(p => ({ lat: p[0], lon: p[1], ele: p[2] }))), generic: false })));
   renderList();
 }
 async function groupSync(quiet) {
-  try { const n = await G.sync(); await addGroupToLib(); if (!quiet) toast(`עודכנו ${n} מסלולים של הקבוצה`) }
+  try { const n = await G.sync(); const p = await G.syncPack().catch(() => 0); await addGroupToLib(); if (!quiet) toast(`עודכנו ${n} מסלולים של הקבוצה` + (p ? `, ונוספו ${p} מסלולים של רוכבים קבוע` : '')) }
   catch (e) { if (!quiet) toast(e.message || 'אין חיבור לשרת') }
 }
 async function groupDialog() {
