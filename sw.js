@@ -1,6 +1,6 @@
 // Keeps the page and the routes on the phone, so they open without internet after the first visit.
 // Map tiles are not stored here: the free map servers don't allow downloading the map ahead.
-const V = 'bike-web-3';
+const V = 'bike-web-4';
 const SHELL = ['./', 'index.html', 'app.css', 'manifest.json', 'vendor/leaflet.js', 'vendor/leaflet.css',
   'js/app.js', 'js/geo.js', 'js/builder.js', 'js/trails-worker.js', 'js/shared.js', 'data/routes.json', 'icons/icon-192.png', 'icons/icon-180.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
