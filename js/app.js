@@ -1,9 +1,11 @@
 import { dist, analyze, difficulty, driveMin, colorRuns, gradeRuns, gradeColor, fmtKm, toGpx, parseGpx, Dem } from './geo.js';
 import { candidates, label, SRC_HE } from './builder.js';
+import * as G from './shared.js';
+SRC_HE.shared = 'הקבוצה';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const SRC_COLOR = { mine: '#e4572e', kkl: '#2e7d32', osm: '#1565c0', imported: '#8e24aa', built: '#8e24aa', ride: '#6d4c41' };
+const SRC_COLOR = { shared: '#00897b', mine: '#e4572e', kkl: '#2e7d32', osm: '#1565c0', imported: '#8e24aa', built: '#8e24aa', ride: '#6d4c41' };
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d } catch { return d } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true } catch { toast('אין מקום לשמור בטלפון'); return false } }
@@ -113,7 +115,7 @@ function renderList() {
 }
 
 function openLib(lr) {
-  openRoute({ name: lr.name, sub: `${lr.region} · ${SRC_HE[lr.src]}`, r: lr.r, src: lr.src, closed: lr.closed, id: lr.id });
+  openRoute({ name: lr.name, sub: `${lr.region} · ${SRC_HE[lr.src]}`, r: lr.r, src: lr.src, closed: lr.closed, id: lr.id, gid: lr.gid, byUid: lr.byUid });
   history.replaceState(null, '', '#r-' + lr.id);
 }
 
@@ -132,6 +134,7 @@ function openRoute(item) {
   const s = item.r.pts[0];
   $('dWaze').href = `https://waze.com/ul?ll=${s.lat.toFixed(6)},${s.lon.toFixed(6)}&navigate=yes`;
   $('dSave').hidden = item.saved === true;
+  renderGroupBtns();
   setSheet('half');
   requestAnimationFrame(() => drawProfile($('dProfile'), item.r));
 }
@@ -385,6 +388,61 @@ async function stopRide() {
   setTimeout(() => map.invalidateSize(), 50);
 }
 
+// ---------- the group's shared routes (Firebase; off until the server values are in shared.js) ----------
+async function addGroupToLib() {
+  if (!G.ENABLED || !G.isJoined()) return;
+  const gr = await G.routes();
+  lib = lib.filter(l => l.src !== 'shared').concat(gr.map(g => ({ id: 'g_' + g.id, gid: g.id, byUid: g.byUid, name: g.name, km: g.km, gain: g.gain,
+    region: 'הקבוצה · ' + (g.by || ''), src: 'shared', r: analyze(g.pts.map(p => ({ lat: p[0], lon: p[1], ele: p[2] }))), generic: false })));
+  renderList();
+}
+async function groupSync(quiet) {
+  try { const n = await G.sync(); await addGroupToLib(); if (!quiet) toast(`עודכנו ${n} מסלולים של הקבוצה`) }
+  catch (e) { if (!quiet) toast(e.message || 'אין חיבור לשרת') }
+}
+async function groupDialog() {
+  if (!G.isJoined()) {
+    const a = await dialog('הצטרפות לקבוצה', 'השם שלך, כפי שיופיע ליד מסלולים שתעלה', [{ t: 'המשך', cls: 'primary' }, { t: 'ביטול' }], '');
+    if (a.i !== 0 || !a.value.trim()) return;
+    const b = await dialog('הצטרפות לקבוצה', 'קוד הקבוצה', [{ t: 'הצטרף', cls: 'primary' }, { t: 'ביטול' }], '');
+    if (b.i !== 0 || !b.value.trim()) return;
+    try {
+      if (!await G.join(a.value, b.value)) { toast('הקוד לא נכון'); return }
+      await groupSync(true); toast('הצטרפת לקבוצה'); renderGroupBtns();
+    } catch (e) { toast(e.message || 'אין חיבור לשרת') }
+    return;
+  }
+  const wait = await G.pending(), n = lib.filter(l => l.src === 'shared').length;
+  const { i } = await dialog('הקבוצה', `את/ה בקבוצה בשם ${G.myName()}. ${n} מסלולים של הקבוצה ברשימה.${wait ? ` ${wait} מסלולים מחכים לעלות.` : ''}`, [{ t: 'סנכרן עכשיו', cls: 'primary' }, { t: 'סגור' }]);
+  if (i === 0) groupSync(false);
+}
+function renderGroupBtns() {
+  $('btnGroup').hidden = !G.ENABLED;
+  const c = current, joined = G.ENABLED && G.isJoined();
+  $('dShare').hidden = !(joined && c && G.canShare(c));
+  $('dGroupEdit').hidden = !(joined && c && c.src === 'shared');
+}
+async function shareCurrent() {
+  const c = current; if (!c) return;
+  const pts = c.r.pts.map(p => [p.lat, p.lon, p.ele ?? 0]);
+  const dup = await G.duplicateOf(pts);
+  if (dup) { const { i } = await dialog('כבר יש בקבוצה מסלול כזה', `"${dup}" עובר כמעט באותה דרך. לשתף בכל זאת?`, [{ t: 'לשתף', cls: 'primary' }, { t: 'ביטול' }]); if (i !== 0) return }
+  try { await G.upload(c.name, pts, c.r.length / 1000, c.r.gain); toast(await G.pending() ? 'יעלה לקבוצה כשיהיה חיבור' : 'שותף עם הקבוצה'); groupSync(true) }
+  catch (e) { toast(e.message || 'לא הצלחתי לשתף') }
+}
+async function editGroupRoute() {
+  const c = current; if (!c || c.src !== 'shared') return;
+  const mine = c.byUid === G.myUid();
+  const { i, value } = await dialog(c.name, mine ? 'שם חדש לכולם, או מחיקה מהקבוצה' : 'רק מנהל הקבוצה יכול למחוק מסלול של חבר אחר',
+    mine ? [{ t: 'שמור שם', cls: 'primary' }, { t: 'מחק לכולם', cls: 'danger' }, { t: 'ביטול' }] : [{ t: 'מחק לכולם', cls: 'danger' }, { t: 'ביטול' }], mine ? c.name : undefined);
+  try {
+    if (mine && i === 0 && value.trim()) { await G.rename(c.gid, value); toast('השם עודכן') }
+    else if ((mine && i === 1) || (!mine && i === 0)) { await G.remove(c.gid); toast('נמחק מהקבוצה'); showTab('routes') }
+    else return;
+    await addGroupToLib();
+  } catch (e) { toast(e.message || 'לא הצלחתי') }
+}
+
 // ---------- start ----------
 async function init() {
   map = L.map('map', { zoomControl: false, attributionControl: true }).setView([31.75, 35.0], 8);
@@ -405,6 +463,11 @@ async function init() {
   $('regionFilter').innerHTML += regions.map(r => `<option>${esc(r)}</option>`).join('');
   $('bRegion').innerHTML = regions.map(r => `<option>${esc(r)}</option>`).join('');
   renderList();
+  renderGroupBtns();
+  if (G.ENABLED && G.isJoined()) addGroupToLib().then(() => groupSync(true));
+  $('btnGroup').onclick = groupDialog;
+  $('dShare').onclick = shareCurrent;
+  $('dGroupEdit').onclick = editGroupRoute;
 
   $('tabs').onclick = e => { const b = e.target.closest('button'); if (b) { showTab(b.dataset.tab); if ($('sheet').dataset.state === 'min') setSheet('half') } };
   $('grip').onclick = () => setSheet({ min: 'half', half: 'full', full: 'min' }[$('sheet').dataset.state]);
