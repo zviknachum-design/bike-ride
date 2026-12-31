@@ -106,33 +106,48 @@ export async function clearAfterRide() {
   return n;
 }
 
-/** brings new, changed and deleted routes since the last sync; returns how many changed */
+/** brings the group's list from the server and makes the copy on this phone the same as the server (routes that
+ *  never reached the server, or were taken off it, drop out). Returns how many changed. */
 export async function sync() {
   if (!ENABLED || !isJoined()) return 0;
-  try { await flush() } catch { }
+  try { await flush() } catch (e) { if (e.rejected) throw e }
   // admin or not (the console sets it): decides who may take others' routes out of the group
   try { const m = await call(`/members/${myUid()}`, null, 'GET'); if (m.json) meta.set('admin', m.json.fields?.admin?.booleanValue === true) } catch { }
-  const since = meta.get('lastSync', 0);
-  const r = await call(':runQuery', { structuredQuery: {
-    from: [{ collectionId: 'routes' }],
-    where: { fieldFilter: { field: { fieldPath: 'updated' }, op: 'GREATER_THAN', value: I(since) } },
-    orderBy: [{ field: { fieldPath: 'updated' } }], limit: 300 } });
-  if (r.status === 403) { meta.set('member', false); throw new Error('אתה כבר לא בקבוצה. צריך להצטרף שוב עם הקוד') }
-  if (!r.json) throw new Error('אין חיבור לשרת המסלולים (' + r.status + ')');
-  let last = since, n = 0;
-  const docs = r.json.filter(x => x.document);
-  await tx('routes', 'readwrite', s => {
+  const server = new Map(); let since = 0;
+  for (;;) {
+    const r = await call(':runQuery', { structuredQuery: {
+      from: [{ collectionId: 'routes' }],
+      where: { fieldFilter: { field: { fieldPath: 'updated' }, op: 'GREATER_THAN', value: I(since) } },
+      orderBy: [{ field: { fieldPath: 'updated' } }], limit: 300 } });
+    if (r.status === 403) { meta.set('member', false); throw new Error('אתה כבר לא בקבוצה. צריך להצטרף שוב עם הקוד') }
+    if (!r.json) throw new Error('אין חיבור לשרת המסלולים (' + r.status + ')');
+    const docs = r.json.filter(x => x.document);
     for (const { document: d } of docs) {
-      const id = d.name.split('/').pop(), f = d.fields;
-      const updated = +f.updated.integerValue; last = Math.max(last, updated); n++;
-      if (f.deleted?.booleanValue) { s.delete(id); continue }
-      s.put({ id, name: f.name.stringValue, by: f.by?.stringValue || '', byUid: f.byUid.stringValue, km: num(f.km), gain: +f.gain.integerValue,
+      const id = d.name.split('/').pop(), f = d.fields, updated = +f.updated.integerValue;
+      since = Math.max(since, updated);
+      if (f.deleted?.booleanValue) { server.delete(id); continue }
+      server.set(id, { id, name: f.name.stringValue, by: f.by?.stringValue || '', byUid: f.byUid.stringValue, km: num(f.km), gain: +f.gain.integerValue,
         lat: num(f.lat), lon: num(f.lon), updated, pts: decode(f.pts.stringValue) });
     }
+    if (docs.length < 300) break;
+  }
+  const waiting = new Set((await all('outbox')).map(o => o.id));
+  const local = await all('routes');
+  let n = 0;
+  for (const l of local) if (!server.has(l.id) && !waiting.has(l.id)) n++;
+  for (const [id, r] of server) { const l = local.find(x => x.id === id); if (!l || l.updated !== r.updated) n++ }
+  await tx('routes', 'readwrite', s => {
+    for (const l of local) if (!server.has(l.id) && !waiting.has(l.id)) s.delete(l.id);
+    for (const r of server.values()) s.put(r);
   });
-  meta.set('lastSync', last);
-  if (docs.length >= 300) n += await sync();
+  meta.set('lastSync', since);
   return n;
+}
+
+/** true when the route is on the server now (read back after sending) */
+export async function onServer(id) {
+  const r = await call(`/routes/${id}`, null, 'GET');
+  return r.status === 200 && r.json?.fields?.deleted?.booleanValue !== true;
 }
 
 // ---------- upload ----------
@@ -171,18 +186,27 @@ export async function upload(name, pts, km, gain, park) {
   // in his own group list right away, before any sync
   await tx('routes', 'readwrite', s => s.put({ id, name: fields.name.stringValue, by: myName(), byUid: meta.get('uid'), km: Math.round(km * 10) / 10,
     gain: Math.round(gain), lat: park ? park[0] : t[0][0], lon: park ? park[1] : t[0][1], updated: now, pts: t }));
-  try { await flush() } catch { }
+  try { await flush() } catch (e) { if (e.rejected) throw e }   // no signal: it stays in the outbox and goes up later
   return id;
 }
 
 export async function pending() { return (await all('outbox')).length }
+/** ids of the routes still waiting to go up */
+export async function waitingIds() { return new Set((await all('outbox')).map(o => o.id)) }
 
 /** sends what waits in the outbox; stops at the first network failure */
 export async function flush() {
   for (const item of await all('outbox')) {
     const r = await call(`/routes?documentId=${item.id}`, { fields: item.fields });
-    if (r.status >= 200 && r.status < 300 || r.status === 409 || r.status === 400 || r.status === 403) await tx('outbox', 'readwrite', s => s.delete(item.id));
-    else throw new Error('אין חיבור לשרת המסלולים (' + r.status + ')');
+    if (r.status >= 200 && r.status < 300 || r.status === 409) { await tx('outbox', 'readwrite', s => s.delete(item.id)); continue }
+    if (r.status === 400 || r.status === 403) {
+      // the server refused it: it will never go up, so it leaves the outbox and his list, and he is told (it was silent before)
+      await tx('outbox', 'readwrite', s => s.delete(item.id));
+      await tx('routes', 'readwrite', s => s.delete(item.id));
+      const e = new Error(`השרת לא קיבל את המסלול "${item.fields.name.stringValue}" (קוד ${r.status}). הוא לא נשלח לקבוצה.`);
+      e.rejected = true; throw e;
+    }
+    throw new Error('אין חיבור לשרת המסלולים (' + r.status + ')');
   }
 }
 

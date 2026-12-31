@@ -11,7 +11,7 @@ SRC_HE.shared = 'הקבוצה';
 SRC_HE.rochvim = 'רוכבים קבוע';
 SRC_HE.ride = 'רכיבה שהקלטת';
 
-export const VERSION = '0.1.45 · אתר 8';
+export const VERSION = '0.1.45 · אתר 9';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = {
@@ -1086,7 +1086,7 @@ async function addGroupToLib() {
 }
 async function groupSync(quiet) {
   try { const n = await G.sync(); const p = await G.syncPack().catch(() => 0); await addGroupToLib(); if (!quiet) toast(`עודכנו ${n} מסלולים` + (p ? `, ונוספו ${p} מסלולים של רוכבים קבוע` : '')); return n }
-  catch (e) { if (!quiet) toast(e.message || 'אין חיבור לשרת') }
+  catch (e) { if (!quiet || e.rejected) toast(e.message || 'אין חיבור לשרת') }
 }
 async function joinedOrTell() {
   if (G.ENABLED && G.isJoined()) return true;
@@ -1097,10 +1097,14 @@ async function sendToGroup(name, pts, park) {
   if (!await joinedOrTell()) return;
   try {
     const r = analyze(pts);
-    await G.upload(name, pts.map(p => [p.lat, p.lon, p.ele ?? 0]), r.length / 1000, r.gain, park || null);
-    toast((await G.pending() ? 'יישלח לקבוצה כשיהיה חיבור' : 'נשלח לקבוצה') + '. הוא ברשימה של "הקבוצה" במסך הבית');
+    toast('שולח לקבוצה…');
+    const id = await G.upload(name, pts.map(p => [p.lat, p.lon, p.ele ?? 0]), r.length / 1000, r.gain, park || null);
     await addGroupToLib();
-  } catch (e) { toast(e.message || 'לא הצלחתי לשלוח') }
+    if (await G.pending()) { toast('אין חיבור כרגע. המסלול יישלח לקבוצה כשיהיה חיבור, ועד אז הוא מסומן אצלך "מחכה לעלות".'); return }
+    // "sent" only once the server has it (read back), not before
+    if (await G.onServer(id)) toast(`"${name}" נשלח לקבוצה. הוא ברשימה של "הקבוצה" במסך הבית אצל כל החברים.`);
+    else toast('המסלול לא הגיע לשרת. נסה שוב, ואם זה חוזר, תגיד לי.');
+  } catch (e) { await addGroupToLib(); toast(e.message || 'לא הצלחתי לשלוח') }
 }
 async function groupDialog(fromList) {
   if (!G.isJoined()) {
@@ -1117,12 +1121,12 @@ async function groupDialog(fromList) {
     return;
   }
   if (!fromList) groupSync(true).then(() => { if (!$('dialog').hidden && $('dlgTitle').textContent.startsWith('מסלולי הקבוצה')) groupDialog(true) });
-  const list = await G.groupList(), wait = await G.pending();
+  const list = await G.groupList(), wait = await G.pending(), waitIds = await G.waitingIds();
   const df = t => new Date(t).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   const hint = !list.length ? `עוד אין מסלולים בקבוצה. "הוסף מסלול" שולח אחד מהמסלולים שלך.${wait ? `\n${wait} מסלולים מחכים לעלות, הם יעלו כשיהיה חיבור.` : ''}`
     : list.some(G.isChosen) ? 'זה המסלול שהקבוצה רוכבת. לחיצה פותחת אותו לניווט.' : 'אפשר לשלוח כמה אפשרויות. כולם מסתכלים, ואז בוחרים אחד: "בחר כמסלול הנבחר" מוחק את השאר.';
   const cards = list.map((s, i) => `<div class="rcard" data-g="${i}">${G.isChosen(s) ? '<span class="star">★ המסלול הנבחר</span>' : ''}<h4>${esc(G.plainName(s.name))}</h4>
-    <p>${(+s.km).toFixed(1)} ק"מ · טיפוס ${s.gain} מ' · ${RT.text(+s.km, s.gain, s.gain)}</p><p>יציאה וחניה: נקודה שהשולח בחר (Waze ינווט לשם)</p><p>שלח ${esc(s.by || 'חבר')} · ${df(s.updated)}</p></div>`).join('');
+    <p>${(+s.km).toFixed(1)} ק"מ · טיפוס ${s.gain} מ' · ${RT.text(+s.km, s.gain, s.gain)}</p><p>יציאה וחניה: נקודה שהשולח בחר (Waze ינווט לשם)</p><p>שלח ${esc(s.by || 'חבר')} · ${df(s.updated)}${waitIds.has(s.id) ? ' · <b>מחכה לעלות לשרת</b>' : ''}</p></div>`).join('');
   let tapped = null;
   const { i } = await dialog('מסלולי הקבוצה · ' + G.myName(), hint, [{ t: 'הוסף מסלול', cls: 'primary' }, { t: 'סנכרן' }, { t: 'סגור' }], cards, el => {
     el.onclick = e => { const c = e.target.closest('[data-g]'); if (c) { tapped = list[+c.dataset.g]; $('dlgBtns').querySelector('[data-i="2"]').click() } };
