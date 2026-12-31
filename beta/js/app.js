@@ -55,8 +55,8 @@ function showScreen(s) {
 }
 function nav(s) { history.pushState({ s }, ''); showScreen(s) }
 addEventListener('popstate', e => {
+  if (pick.res) { const p = pick.pending; pick.pending = null; showScreen(e.state?.s || 'home'); endPick(p); return }
   if (!$('dialog').hidden) $('dialog').hidden = true;
-  if (pick.res) { endPick(null); return }
   showScreen(e.state?.s || 'home');
 });
 document.addEventListener('click', e => { if (e.target.closest('[data-back]')) history.back() });
@@ -73,7 +73,13 @@ function setLayer(name) {
   if (!LAYERS[name]) name = 'cyclosm';
   if (baseLayer) map.removeLayer(baseLayer);
   glLayer = null;
-  baseLayer = LAYERS[name].make().addTo(map);
+  try { baseLayer = LAYERS[name].make().addTo(map) }
+  catch (e) {
+    // "המפה שלנו" draws with WebGL; where the browser has none, the bike map stands in
+    if (baseLayer) try { map.removeLayer(baseLayer) } catch { }
+    glLayer = null; toast('המפה שלנו לא נפתחה בדפדפן הזה (' + (e?.message || e) + '). מציג את מפת האופניים.', 6000);
+    name = 'cyclosm'; baseLayer = LAYERS.cyclosm.make().addTo(map);
+  }
   baseLayer.bringToBack?.();
   store.set('bike.layer', name);
   const credit = document.querySelector('#dataPanel .credit');
@@ -598,11 +604,12 @@ async function reverseWarning(gain, newGain) {
 
 // ---------- picking a point on the map ----------
 const pick = { res: null };
-function pickPoint(hint, center) {
+function pickPoint(hint, center, keepRoute) {
   return new Promise(res => {
-    pick.res = res; pick.back = screenNow;
+    pick.res = res; pick.pending = null;
     nav('mapScreen');
-    cur = null; setRot(false); view.ride = false; drawRoute(null); drawPark(null); renderMapUi();
+    setRot(false); view.ride = false;
+    if (!keepRoute) { cur = null; drawRoute(null); drawPark(null); renderMapUi() }
     map.setView([center.lat, center.lon], 13);
     $('pickText').textContent = hint; $('pickBanner').hidden = false; $('crosshair').hidden = false;
   });
@@ -645,7 +652,7 @@ async function askDeparture(first) {
   names.push('מהמקום שאני נמצא בו עכשיו'); acts.push(async () => { const p = await getMe(); if (!p) { toast('אין מיקום עדיין. אפשר לבחור נקודה על המפה.'); return askDeparture(first) } applyDeparture(p, 'מהמקום שלך') });
   names.push('מנקודה שאבחר על המפה'); acts.push(async () => {
     const keep = cur;
-    const p = await pickPoint('הזז את המפה כך שהצלב יהיה על המקום שממנו אתה יוצא, ולחץ "בחר כאן"', me || h || { lat: cur.r.pts[0].lat, lon: cur.r.pts[0].lon });
+    const p = await pickPoint('הזז את המפה כך שהצלב יהיה על המקום שממנו אתה יוצא, ולחץ "בחר כאן"', me || h || { lat: cur.r.pts[0].lat, lon: cur.r.pts[0].lon }, true);
     cur = keep; drawRoute(cur.r); drawPark(cur.park); renderMapUi();
     if (p) applyDeparture(p, 'מהנקודה שבחרת'); else if (first) summary();
   });
@@ -1196,8 +1203,8 @@ async function init() {
   $('modeBtn').onclick = () => { if (!view.ride && !view.far) enterMode(view.mode); else enterMode((view.mode + 1) % 3) };
   $('sendBtn').onclick = () => { if (cur) { sendToGroup(cur.name, cur.r.pts, cur.park); cur.send = false; renderMapUi() } };
   $('dataPanel').onclick = () => { $('grid').hidden = !$('grid').hidden; updateData() };
-  $('pickOk').onclick = () => { const c = map.getCenter(); const p = { lat: c.lat, lon: c.lng }; endPick(p); history.back() };
-  $('pickCancel').onclick = () => { endPick(null); history.back() };
+  $('pickOk').onclick = () => { const c = map.getCenter(); pick.pending = { lat: c.lat, lon: c.lng }; history.back() };
+  $('pickCancel').onclick = () => { pick.pending = null; history.back() };
   setInterval(updateData, 5000);
 
   // a deep link to one route: #r-<id>
