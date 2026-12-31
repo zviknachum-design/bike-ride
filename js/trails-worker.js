@@ -7,7 +7,7 @@ let tileTemplate = null, dem = null;
 const tileCache = new Map();
 
 // ---------- vector tile decoding (Mapbox Vector Tile spec 2) ----------
-function decodeTile(buf, layerName) {
+function decodeTile(buf, layerName, points) {
   const b = new Uint8Array(buf); let pos = 0;
   const varint = () => { let r = 0, s = 0, x; do { x = b[pos++]; r += (x & 0x7f) * 2 ** s; s += 7 } while (x & 0x80); return r };
   const skip = w => { if (w === 0) varint(); else if (w === 1) pos += 8; else if (w === 2) { const l = varint(); pos += l } else if (w === 5) pos += 4 };
@@ -50,7 +50,7 @@ function decodeTile(buf, layerName) {
           else if (ff === 4 && ww === 2) { const l = varint(), pe = pos + l; while (pos < pe) geom.push(varint()) }
           else skip(ww);
         }
-        if (type !== 2) continue;
+        if (type !== 2 && !(points && type === 1)) continue;
         const lines = []; let x = 0, y = 0, i = 0, cur = null;
         while (i < geom.length) {
           const c = geom[i++], id = c & 7, n = c >> 3;
@@ -75,13 +75,36 @@ async function template() {
   return tileTemplate;
 }
 
+const rawCache = new Map();
+function getRaw(x, y) {
+  const k = x + '/' + y;
+  if (!rawCache.has(k)) rawCache.set(k, template().then(t => fetch(t.replace('{z}', Z).replace('{x}', x).replace('{y}', y))).then(r => r.ok ? r.arrayBuffer() : null).catch(() => null));
+  return rawCache.get(k);
+}
 async function getTile(x, y) {
   const k = x + '/' + y;
   if (tileCache.has(k)) return tileCache.get(k);
-  const url = (await template()).replace('{z}', Z).replace('{x}', x).replace('{y}', y);
-  const p = fetch(url).then(r => r.ok ? r.arrayBuffer() : null).then(buf => buf ? decodeTile(buf, 'transportation') : []).catch(() => []);
+  const p = getRaw(x, y).then(buf => buf ? decodeTile(buf, 'transportation') : []).catch(() => []);
   tileCache.set(k, p);
   return p;
+}
+/** the points of interest of one tile: springs, water, viewpoints, cafés, historic sites, peaks, parking */
+const POI_HE = { viewpoint: 'תצפית', spring: 'מעיין', drinking_water: 'מי שתייה', water_point: 'מי שתייה', fountain: 'מי שתייה', cafe: 'בית קפה / אוכל', restaurant: 'בית קפה / אוכל',
+  fast_food: 'בית קפה / אוכל', ruins: 'אתר היסטורי', archaeological_site: 'אתר היסטורי', castle: 'אתר היסטורי', memorial: 'אתר היסטורי', monument: 'אתר היסטורי',
+  attraction: 'אטרקציה', picnic_site: 'פיקניק', cave_entrance: 'מערה', parking: 'חניה', peak: 'פסגה', nature_reserve: 'שמורה', park: 'פארק', wood: 'יער', forest: 'יער' };
+async function tilePois(x, y) {
+  const buf = await getRaw(x, y); if (!buf) return [];
+  const out = [];
+  for (const layer of ['poi', 'mountain_peak']) for (const f of decodeTile(buf, layer, true)) {
+    const kind = POI_HE[f.props.subclass] || POI_HE[f.props.class] || (layer === 'mountain_peak' ? 'פסגה' : null);
+    if (!kind) continue;
+    const name = f.props['name:he'] || f.props.name || null;
+    for (const ln of f.lines) {
+      const gx = (x * f.extent + ln[0]) / f.extent, gy = (y * f.extent + ln[1]) / f.extent, n = 2 ** Z;
+      out.push({ kind, name, lon: gx / n * 360 - 180, lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * gy / n))) / Math.PI * 180 });
+    }
+  }
+  return out;
 }
 
 // ---------- which ways count as what ----------
@@ -342,8 +365,97 @@ async function loadDem() {
   return dem;
 }
 
+async function waysAround(lat, lon, radius, progress) {
+  const [cx, cy] = tileOf(lat, lon);
+  const tileM = 40075016 * Math.cos(lat * Math.PI / 180) / 2 ** Z;
+  const k = Math.ceil(radius / tileM), list = [];
+  for (let i = -k; i <= k; i++) for (let j = -k; j <= k; j++) list.push([cx + i, cy + j]);
+  const ways = [];
+  for (let s = 0; s < list.length; s += 8) {
+    const part = list.slice(s, s + 8);
+    const res = await Promise.all(part.map(([x, y]) => getTile(x, y)));
+    res.forEach((feats, idx) => {
+      const [x, y] = part[idx];
+      for (const f of feats) {
+        const kind = kindOf(f.props); if (kind == null) continue;
+        const ow = f.props.oneway === 1 ? 1 : f.props.oneway === -1 ? -1 : 0;
+        for (const ln of f.lines) {
+          const xs = new Array(ln.length);
+          for (let i = 0; i < ln.length; i += 2) { xs[i] = x * f.extent + ln[i]; xs[i + 1] = y * f.extent + ln[i + 1] }
+          if (f.extent !== 4096) for (let i = 0; i < xs.length; i++) xs[i] = xs[i] * 4096 / f.extent;
+          ways.push({ xs, kind, ow });
+        }
+      }
+    });
+    progress && progress(Math.min(list.length, s + 8), list.length);
+  }
+  return ways;
+}
+
+/** points of interest within 250 m of a route: [{kind, name, lat, lon, km}] */
+async function poisAlong(q) {
+  const pts = q.pts, tiles = new Map();
+  for (const [la, lo] of pts) { const [x, y] = tileOf(la, lo); tiles.set(x + '/' + y, [x, y]) }
+  const all = (await Promise.all([...tiles.values()].slice(0, 80).map(([x, y]) => tilePois(x, y)))).flat();
+  const out = [], seen = new Set();
+  for (const p of all) {
+    let bd = 1e9, bkm = 0;
+    for (const [la, lo, m] of pts) { const d = dist(p.lat, p.lon, la, lo); if (d < bd) { bd = d; bkm = m / 1000 } }
+    if (bd > (p.kind === 'חניה' ? 150 : 250)) continue;
+    const key = p.kind + (p.name || '') + Math.round(bkm * 5);
+    if (seen.has(key)) continue; seen.add(key);
+    out.push({ ...p, km: bkm, off: bd });
+  }
+  return out.sort((a, b) => a.km - b.km);
+}
+
+/** shortcuts from where he is, along the map's trails, back onto a later part of the route or to its end */
+async function shortcuts(q) {
+  const left = q.total - q.along;
+  const ways = await waysAround(q.lat, q.lon, Math.min(Math.max(3000, left / 2), 8000));
+  if (!ways.length) return { error: 'לא הצלחתי לטעון שבילים מהמפה כאן. צריך חיבור לאינטרנט.' };
+  const g = new Graph(ways);
+  const nodes = [...g.adj.keys()];
+  const nearestNode = (la, lo, maxM) => { let b = null, bd = maxM; for (const n of nodes) { const d = dist(la, lo, g.lat[n], g.lon[n]); if (d < bd) { bd = d; b = n } } return b };
+  const start = nearestNode(q.lat, q.lon, 300);
+  if (start == null) return { found: [] };
+  const maxLen = Math.min(left, 12000);
+  const d = new Map([[start, 0]]), len = new Map([[start, 0]]), prev = new Map(), h = new Heap(); h.push(0, start);
+  while (h.size) {
+    const [dd, n] = h.pop(); if (dd > d.get(n)) continue;
+    for (const [ei, dir] of g.adj.get(n) || []) {
+      const e = g.edges[ei], m = dir === 1 ? e.b : e.a, nl = len.get(n) + e.length;
+      if (nl > maxLen) continue;
+      const nd = dd + g.cost(e);
+      if (nd < (d.get(m) ?? Infinity)) { d.set(m, nd); len.set(m, nl); prev.set(m, [ei, dir]); h.push(nd, m) }
+    }
+  }
+  const cands = [];
+  for (const [la, lo, cum, idx] of q.targets) {
+    const node = nearestNode(la, lo, 120); if (node == null || !len.has(node)) continue;
+    const saved = (cum - q.along) - len.get(node);
+    if (saved < 500) continue;
+    cands.push({ node, cum, idx, saved, pathM: len.get(node), toEnd: cum >= q.total - 1 });
+  }
+  cands.sort((a, b) => b.saved - a.saved);
+  const pick = [];
+  const end = cands.find(c => c.toEnd); if (end) pick.push(end);
+  for (const c of cands) { if (pick.length >= 3) break; if (pick.every(p => Math.abs(p.cum - c.cum) >= 1500)) pick.push(c) }
+  const dm = await loadDem().catch(() => null);
+  const found = pick.map(c => {
+    const steps = []; let cur = c.node;
+    while (cur !== start) { const p = prev.get(cur); steps.push(p); const e = g.edges[p[0]]; cur = p[1] === 1 ? e.a : e.b }
+    const path = g.points(steps.reverse());
+    if (dm) path.forEach(p => { p.ele = dm.ele(p.lat, p.lon) ?? 0 });
+    return { path, pathM: c.pathM, savedM: c.saved, toEnd: c.toEnd, rejoinM: c.cum, idx: c.idx };
+  });
+  return { found };
+}
+
 self.onmessage = async ev => {
   const q = ev.data;
+  if (q.mode === 'pois') { try { self.postMessage({ pois: await poisAlong(q), reqId: q.reqId }) } catch (e) { self.postMessage({ pois: [], reqId: q.reqId, error: String(e && e.message || e) }) } return }
+  if (q.mode === 'shortcut') { try { self.postMessage(await shortcuts(q)) } catch (e) { self.postMessage({ error: 'חיפוש קיצורי הדרך נכשל: ' + (e && e.message || e) }) } return }
   try {
     const radius = Math.min(10000, Math.max(3000, q.maxM / 4.5));
     const [cx, cy] = tileOf(q.lat, q.lon);

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>רכיבה בשטח</title>
-<meta name="description" content="מפת רכיבת שטח עם מסלולים מוכנים, בניית מסלול והצעות, וניווט ברכיבה">
+<title>רכיבת שטח</title>
+<meta name="description" content="מפת רכיבת שטח עם מסלולים מוכנים, בניית מסלול, קבוצה וניווט ברכיבה">
 <meta name="theme-color" content="#1f3b2d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -14,162 +14,92 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="vendor/leaflet.css">
-<link rel="stylesheet" href="app.css?v=6">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="app.css?v=7">
 </head>
 <body>
-<div id="map"></div>
 
-<div id="fabs">
-  <button id="btnLocate" class="fab" aria-label="המיקום שלי">◎</button>
-  <button id="btnLayers" class="fab" aria-label="שכבות מפה">▤</button>
-</div>
-<div id="layerMenu" class="pop" hidden>
-  <button data-layer="cyclosm">מפת אופניים (CyclOSM)</button>
-  <button data-layer="topo">מפה טופוגרפית (OpenTopoMap)</button>
-  <button data-layer="osm">מפת OSM רגילה</button>
-  <label class="chk"><input type="checkbox" id="showAll"> להציג את כל המסלולים על המפה</label>
-</div>
-
-<div id="pickBanner" class="banner" hidden>גע במפה כדי לבחור נקודת התחלה <button id="pickCancel">ביטול</button></div>
-
-<!-- ride view -->
-<div id="ridePanel" hidden>
-  <div id="rideTop">
-    <div class="stat"><b id="rDone">0.0</b><span>ק"מ עברתי</span></div>
-    <div class="stat"><b id="rLeft">–</b><span>ק"מ נשארו</span></div>
-    <div class="stat"><b id="rClimbDone">0</b><span>מ' טיפוס עשיתי</span></div>
-    <div class="stat"><b id="rClimbLeft">–</b><span>מ' טיפוס נשארו</span></div>
+<!-- the map screen (full screen, like the Android ride screen): side tabs, ride-mode button, data panel at the bottom -->
+<section id="mapScreen" class="screen" hidden>
+  <div id="mapWrap"><div id="map"></div></div>
+  <div id="topLine"><span id="routeName"></span><span id="recDot" hidden>● REC</span></div>
+  <button id="modeBtn">◎ מצב רכיבה</button>
+  <div id="offRoute" hidden></div>
+  <button id="toolsTab" class="sideTab right" aria-label="כלים">כלים</button>
+  <div id="tools" class="side right" hidden></div>
+  <button id="setTab" class="sideTab left" aria-label="הגדרות מפה">הגדרות</button>
+  <div id="setTools" class="side left" hidden></div>
+  <button id="sendBtn" class="primary floatBtn" hidden>שלח לקבוצה</button>
+  <div id="dataPanel">
+    <div class="handle"></div>
+    <div id="lookAhead">מחכה לאות GPS...</div>
+    <div id="grid" hidden></div>
+    <canvas id="rideProfile" height="70" hidden></canvas>
+    <div class="credit">© OpenStreetMap contributors</div>
   </div>
-  <div id="rideNow"></div>
-  <div id="offRoute" hidden>יצאת מהמסלול</div>
-  <div id="rideBottom">
-    <button id="rideFollow" class="ghost">מרכז עליי</button>
-    <button id="rideStop" class="danger">עצור</button>
+  <div id="pickBanner" class="banner" hidden><span id="pickText"></span>
+    <button id="pickOk">בחר כאן</button><button id="pickCancel">ביטול</button></div>
+  <div id="crosshair" hidden>＋</div>
+</section>
+
+<!-- home screen -->
+<section id="home" class="screen page">
+  <div class="titleRow"><h1>רכיבת שטח</h1><button id="btnSettings" class="ghost small">הגדרות</button></div>
+  <button id="resumeBar" class="big red" hidden><b>חזרה לרכיבה הפעילה</b><small>ההקלטה והניווט ממשיכים</small></button>
+  <button id="btnBuild" class="big green"><b>בנה לי מסלול</b><small>המסלולים שבאפליקציה</small></button>
+  <div class="two">
+    <label class="big card filebtn"><b>טען GPX</b><small>מקובץ בטלפון</small><input id="gpxFile" type="file" multiple accept=".gpx,application/gpx+xml,application/octet-stream"></label>
+    <button id="btnFree" class="big card"><b>רכיבה חופשית</b><small>מפה בלי מסלול, מקליטים כשרוצים</small></button>
   </div>
-</div>
+  <button id="btnRoutes" class="big card"><b>המסלולים שלי</b><small>המסלולים מהדרייב ומה שטענת</small></button>
+  <button id="btnRides" class="big card"><b>הרכיבות שלי</b><small>הקלטות: צפייה, שיתוף וייצוא GPX</small></button>
+  <button id="btnGroup" class="big card"><b>הקבוצה</b><small>מסלולים משותפים עם החברים</small></button>
+  <button id="mapLine" class="mapLine"></button>
+  <p id="verLine" class="tiny"></p>
+</section>
 
-<div id="sheet">
-  <button id="grip" aria-label="להגדיל או להקטין"><span></span></button>
-  <nav id="tabs">
-    <button data-tab="routes" class="on">מסלולים</button>
-    <button data-tab="build">בניית מסלול</button>
-    <button data-tab="mine">שלי</button>
-  </nav>
-  <section id="tab-routes" class="tab">
-    <div class="row">
-      <input id="search" type="search" placeholder="חיפוש לפי שם או אזור">
-      <select id="regionFilter" aria-label="אזור"><option value="">כל האזורים</option></select>
-    </div>
-    <p id="routesNote" class="muted"></p>
-    <ul id="routeList" class="list"></ul>
-  </section>
+<!-- route list ("המסלולים שלי"), also for picking a route to send to the group -->
+<section id="listScreen" class="screen page" hidden>
+  <div class="titleRow"><button class="back" data-back aria-label="חזרה">→</button><h1 id="listTitle">המסלולים שלי</h1></div>
+  <p id="listHint" class="muted" hidden>לחיצה על מסלול פותחת אותו. בוחרים מאיפה יוצאים, ואז "שלח לקבוצה".</p>
+  <input id="search" type="search" placeholder="חיפוש לפי שם או אזור">
+  <div id="routeList"></div>
+</section>
 
-  <section id="tab-build" class="tab" hidden>
-    <div class="field">
-      <span class="lbl">מאיפה מתחילים</span>
-      <div class="seg" id="fromSeg">
-        <button data-from="here" class="on">מהמיקום שלי</button>
-        <button data-from="pick">נקודה במפה</button>
-        <button data-from="region">לפי אזור</button>
-      </div>
-      <select id="bRegion" hidden></select>
-      <p id="fromNote" class="muted"></p>
-    </div>
-    <div class="field" id="driveField">
-      <span class="lbl">עד <b id="driveVal">45</b> דקות נסיעה לנקודת ההתחלה</span>
-      <input id="bDrive" type="range" min="0" max="120" step="5" value="45">
-    </div>
-    <div class="field">
-      <span class="lbl">סוג</span>
-      <div class="seg" id="typeSeg">
-        <button data-type="" class="on">הכול</button>
-        <button data-type="מעגלי">מעגלי</button>
-        <button data-type="הלוך-חזור">הלוך-חזור</button>
-        <button data-type="בכיוון אחד">בכיוון אחד</button>
-      </div>
-    </div>
-    <div class="field two">
-      <label>מ-<input id="bMin" type="number" inputmode="numeric" value="20" min="3" max="150"> ק"מ</label>
-      <label>עד <input id="bMax" type="number" inputmode="numeric" value="35" min="3" max="200"> ק"מ</label>
-    </div>
-    <div class="field">
-      <span class="lbl">טיפוס מצטבר עד <b id="gainVal">ללא הגבלה</b></span>
-      <input id="bGain" type="range" min="100" max="1600" step="50" value="1600">
-    </div>
-    <div class="field">
-      <span class="lbl">רמת קושי</span>
-      <div class="seg" id="diffSeg">
-        <button data-diff="" class="on">הכול</button>
-        <button data-diff="קל">קל</button>
-        <button data-diff="בינוני">בינוני</button>
-        <button data-diff="קשה">קשה</button>
-      </div>
-    </div>
-    <div class="field">
-      <span class="lbl">משטח מועדף בלולאה מהמפה</span>
-      <div class="seg multi" id="kindSeg">
-        <button data-kind="0">סינגלים</button>
-        <button data-kind="1">דרכי עפר</button>
-        <button data-kind="2">שבילים אחרים</button>
-      </div>
-    </div>
-    <div class="row">
-      <button id="btnSuggest" class="primary">תציע לי מסלולים</button>
-      <button id="btnOther" class="ghost" hidden>תן לי משהו אחר</button>
-    </div>
-    <p id="buildMsg" class="muted"></p>
-    <div id="suggestions"></div>
-  </section>
+<!-- recorded rides -->
+<section id="ridesScreen" class="screen page" hidden>
+  <div class="titleRow"><button class="back" data-back aria-label="חזרה">→</button><h1>הרכיבות שלי</h1></div>
+  <div id="ridesList"></div>
+</section>
 
-  <section id="tab-mine" class="tab" hidden>
-    <div class="row">
-      <label class="filebtn">טען קובץ GPX<input id="gpxFile" type="file" accept=".gpx,application/gpx+xml,application/octet-stream"></label>
-      <button id="btnFree" class="ghost">רכיבה חופשית עם הקלטה</button>
-      <button id="btnGroup" class="ghost" hidden>הקבוצה</button>
-    </div>
-    <h3>מסלולים ששמרתי</h3>
-    <ul id="savedList" class="list"></ul>
-    <h3>רכיבות שהקלטתי</h3>
-    <ul id="ridesList" class="list"></ul>
-    <details class="about">
-      <summary>על המפה והמסלולים</summary>
-      <p>המפה: CyclOSM ו-OpenTopoMap, נתונים © OpenStreetMap contributors. השבילים לבניית לולאות: OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors. גבהים: Copernicus DEM.</p>
-      <p>המסלולים המוכנים: מסלולים מוכרים, מסלולי קק"ל ומסלולים מ-OpenStreetMap. בדקו תמיד מצב שטח, סגירות ותנאי מזג אוויר לפני יציאה.</p>
-    </details>
-  </section>
+<!-- route builder ("בנה לי מסלול") -->
+<section id="builder" class="screen page" hidden>
+  <div class="titleRow"><button class="back" data-back aria-label="חזרה">→</button><h1>בנה לי מסלול</h1></div>
+  <p class="muted">מהשבילים שבמפה, עם עדיפות לשבילים של המסלולים המוכרים.</p>
+  <div id="form"></div>
+  <div id="results"></div>
+</section>
 
-  <section id="detail" class="tab" hidden>
-    <button id="detailBack" class="link">→ חזרה</button>
-    <h2 id="dName"></h2>
-    <p id="dSub" class="muted"></p>
-    <div id="dClosed" class="warn" hidden></div>
-    <div class="facts" id="dFacts"></div>
-    <canvas id="dProfile" height="110"></canvas>
-    <div class="legend"><span style="--c:#a51212">עלייה</span><span style="--c:#2e8b3a">מישור</span><span style="--c:#1456b8">ירידה</span></div>
-    <div class="row wrap">
-      <button id="dRide" class="primary">לרכוב עכשיו</button>
-      <a id="dWaze" class="btn ghost" target="_blank" rel="noopener">ניווט לנקודת ההתחלה ב-Waze</a>
-      <button id="dReverse" class="ghost">להפוך כיוון</button>
-      <button id="dSave" class="ghost">לשמור אצלי</button>
-      <button id="dGpx" class="ghost">להוריד GPX</button>
-      <button id="dShare" class="ghost" hidden>לשתף עם הקבוצה</button>
-      <button id="dGroupEdit" class="ghost" hidden>שם או מחיקה בקבוצה</button>
-    </div>
-  </section>
-</div>
+<!-- settings -->
+<section id="settings" class="screen page" hidden>
+  <div class="titleRow"><button class="back" data-back aria-label="חזרה">→</button><h1>הגדרות</h1></div>
+  <div id="settingsList"></div>
+</section>
 
 <div id="dialog" class="modal" hidden>
   <div class="card">
     <h3 id="dlgTitle"></h3>
-    <p id="dlgText"></p>
-    <input id="dlgInput" hidden>
-    <div class="row wrap" id="dlgBtns"></div>
+    <div id="dlgText"></div>
+    <div id="dlgBody"></div>
+    <div class="col" id="dlgBtns"></div>
   </div>
 </div>
 <div id="toast" hidden></div>
 <div id="loading">טוען מסלולים…</div>
 
 <script src="vendor/leaflet.js"></script>
-<script type="module" src="js/app.js?v=6"></script>
+<script src="vendor/maplibre-gl.js"></script>
+<script src="vendor/leaflet-maplibre-gl.js"></script>
+<script type="module" src="js/app.js?v=7"></script>
 </body>
 </html>

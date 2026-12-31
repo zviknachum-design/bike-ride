@@ -80,10 +80,38 @@ export async function join(name, code) {
 /** the group's routes kept on this phone, newest first: {id, name, by, byUid, km, gain, lat, lon, updated, pts:[[lat,lon,ele]...]} */
 export async function routes() { return (await all('routes')).sort((a, b) => b.updated - a.updated) }
 
+/** "המסלול הנבחר": the one the group rides, kept as a mark at the start of its name (same as the Android app v45) */
+export const CHOSEN = '★ ';
+export const isChosen = r => (r.name || '').startsWith(CHOSEN);
+export const plainName = n => (n || '').startsWith(CHOSEN) ? n.slice(CHOSEN.length) : (n || '');
+/** the chosen one first, then newest first */
+export async function groupList() { return (await routes()).sort((a, b) => (isChosen(b) - isChosen(a)) || b.updated - a.updated) }
+/** the group admin (set in the console) may take anyone's route out of the group; others only their own */
+export const isAdmin = () => meta.get('admin', false);
+export const canRemove = r => r.byUid === myUid() || isAdmin();
+
+/** picks the route the group rides: it goes up again as "★ name" from the same start and parking, and every other
+ *  route he may take out is taken out. Returns how many stayed (friends' routes, for a non-admin). */
+export async function choose(r) {
+  const keep = isChosen(r) && r.byUid === myUid() ? r.id : await upload(CHOSEN + plainName(r.name), r.pts, r.km, r.gain, [r.lat, r.lon]);
+  let left = 0;
+  for (const o of await routes()) if (o.id !== keep) { if (canRemove(o)) await remove(o.id, true); else left++ }
+  await sync().catch(() => 0);
+  return left;
+}
+/** after the group rode: the group's routes he may take out are taken out, so the list is clean next time */
+export async function clearAfterRide() {
+  let n = 0;
+  for (const o of await routes()) if (canRemove(o)) { try { await remove(o.id, true); n++ } catch { } }
+  return n;
+}
+
 /** brings new, changed and deleted routes since the last sync; returns how many changed */
 export async function sync() {
   if (!ENABLED || !isJoined()) return 0;
   try { await flush() } catch { }
+  // admin or not (the console sets it): decides who may take others' routes out of the group
+  try { const m = await call(`/members/${myUid()}`, null, 'GET'); if (m.json) meta.set('admin', m.json.fields?.admin?.booleanValue === true) } catch { }
   const since = meta.get('lastSync', 0);
   const r = await call(':runQuery', { structuredQuery: {
     from: [{ collectionId: 'routes' }],
@@ -129,18 +157,22 @@ export async function duplicateOf(pts) {
 }
 
 /** true when a route may go to the group: one he built, loaded or rode, never a built-in one */
-export const canShare = item => ['built', 'imported', 'ride'].includes(item.src);
+export const canShare = item => true;   // every route can go to the group (Android v42+)
 
 /** puts a route ([[lat,lon,ele]...], km, gain) in the outbox and sends it when possible. Ask about duplicateOf() first. */
-export async function upload(name, pts, km, gain) {
+export async function upload(name, pts, km, gain, park) {
   if (!ENABLED || !isJoined()) throw new Error('צריך להצטרף לקבוצה קודם');
   const t = thin(pts), now = Date.now();
   const id = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + now).replace(/-/g, '').slice(0, 20);
   const fields = { name: S((name.trim() || 'מסלול').slice(0, 80)), by: S(myName()), byUid: S(meta.get('uid')),
-    km: D(Math.round(km * 10) / 10), gain: I(Math.round(gain)), lat: D(t[0][0]), lon: D(t[0][1]),
+    km: D(Math.round(km * 10) / 10), gain: I(Math.round(gain)), lat: D(park ? park[0] : t[0][0]), lon: D(park ? park[1] : t[0][1]),
     pts: S(encode(t)), n: I(t.length), created: I(now), updated: I(now), deleted: { booleanValue: false }, app: S('web') };
   await tx('outbox', 'readwrite', s => s.put({ id, fields }));
+  // in his own group list right away, before any sync
+  await tx('routes', 'readwrite', s => s.put({ id, name: fields.name.stringValue, by: myName(), byUid: meta.get('uid'), km: Math.round(km * 10) / 10,
+    gain: Math.round(gain), lat: park ? park[0] : t[0][0], lon: park ? park[1] : t[0][1], updated: now, pts: t }));
   try { await flush() } catch { }
+  return id;
 }
 
 export async function pending() { return (await all('outbox')).length }
@@ -155,14 +187,15 @@ export async function flush() {
 }
 
 // ---------- change and delete ----------
-export const remove = id => patch(id, { deleted: { booleanValue: true } }, 'deleted');
+export const remove = (id, noSync) => patch(id, { deleted: { booleanValue: true } }, 'deleted', noSync);
 export const rename = (id, name) => patch(id, { name: S(name.trim().slice(0, 80)) }, 'name');
-async function patch(id, fields, field) {
+async function patch(id, fields, field, noSync) {
   fields.updated = I(Date.now());
   const r = await call(`/routes/${id}?updateMask.fieldPaths=${field}&updateMask.fieldPaths=updated`, { fields }, 'PATCH');
   if (r.status === 403) throw new Error('אפשר לשנות רק מסלולים שהעלית');
   if (!r.json) throw new Error('אין חיבור לשרת המסלולים (' + r.status + ')');
-  await sync();
+  if (field === 'deleted') await tx('routes', 'readwrite', s => s.delete(id));
+  if (!noSync) await sync();
 }
 
 // ---------- rochvim-kavuh routes: on the server for group members only (their permission for this group, 30.12.2026) ----------
