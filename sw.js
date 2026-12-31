@@ -1,6 +1,6 @@
 // Keeps the page and the routes on the phone, so they open without internet after the first visit.
 // Map tiles are not stored here: the free map servers don't allow downloading the map ahead.
-const V = 'bike-web-7';
+const V = 'bike-web-8';
 const SHELL = ['./', 'index.html', 'app.css', 'manifest.json', 'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css',
   'vendor/leaflet-maplibre-gl.js', 'vendor/mapbox-gl-rtl-text.js', 'js/app.js', 'js/geo.js', 'js/builder.js', 'js/trails-worker.js', 'js/shared.js',
   'js/ridetime.js', 'js/rideinfo.js', 'js/ourmap.js', 'data/routes.json', 'data/parking.json', 'icons/icon-192.png', 'icons/icon-180.png'];

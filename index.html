@@ -15,14 +15,14 @@
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="app.css?v=7">
+<link rel="stylesheet" href="app.css?v=8">
 </head>
 <body>
 
 <!-- the map screen (full screen, like the Android ride screen): side tabs, ride-mode button, data panel at the bottom -->
 <section id="mapScreen" class="screen" hidden>
   <div id="mapWrap"><div id="map"></div></div>
-  <div id="topLine"><span id="routeName"></span><span id="recDot" hidden>● REC</span></div>
+  <div id="topLine"><button id="mapBack" class="back" aria-label="חזרה">→</button><span id="routeName"></span><span id="recDot" hidden>● REC</span></div>
   <button id="modeBtn">◎ מצב רכיבה</button>
   <div id="offRoute" hidden></div>
   <button id="toolsTab" class="sideTab right" aria-label="כלים">כלים</button>
@@ -100,6 +100,6 @@
 <script src="vendor/leaflet.js"></script>
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/leaflet-maplibre-gl.js"></script>
-<script type="module" src="js/app.js?v=7"></script>
+<script type="module" src="js/app.js?v=8"></script>
 </body>
 </html>
