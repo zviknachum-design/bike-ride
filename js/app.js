@@ -1208,7 +1208,7 @@ async function init() {
   $('modeBtn').onclick = () => { if (!view.ride && !view.far) enterMode(view.mode); else enterMode((view.mode + 1) % 3) };
   $('sendBtn').onclick = () => { if (cur) { sendToGroup(cur.name, cur.r.pts, cur.park); cur.send = false; renderMapUi() } };
   $('dataPanel').onclick = () => { $('grid').hidden = !$('grid').hidden; updateData() };
-  $('mapBack').onclick = () => ride.rec ? finishDialog() : history.back();
+  $('mapBack').onclick = async () => { if (ride.rec) { await finishDialog(); if (ride.rec) return } history.back() };
   $('pickOk').onclick = () => { const c = map.getCenter(); pick.pending = { lat: c.lat, lon: c.lng }; history.back() };
   $('pickCancel').onclick = () => { pick.pending = null; history.back() };
   setInterval(updateData, 5000);
