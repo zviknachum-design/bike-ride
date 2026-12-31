@@ -45,11 +45,16 @@ const choose = (title, items, text = '') => dialog(title, text, items.map(t => (
 
 // ---------- screens and back ----------
 const SCREENS = ['home', 'listScreen', 'ridesScreen', 'builder', 'settings', 'mapScreen'];
-let screenNow = 'home';
+let screenNow = 'home', mapShown = false;
 function showScreen(s) {
   screenNow = s;
   for (const id of SCREENS) $(id).hidden = id !== s;
-  if (s === 'mapScreen') { map.invalidateSize({ pan: false }); setTimeout(() => map.invalidateSize({ pan: false }), 60) }
+  if (s === 'mapScreen') {
+    const first = !mapShown, c = map.getCenter(), z = map.getZoom();
+    mapShown = true; map.invalidateSize({ pan: false });
+    if (first) map.setView(c, z, { animate: false });
+    setTimeout(() => map.invalidateSize({ pan: false }), 60);
+  }
   if (s === 'home') renderHome();
   if (s !== 'mapScreen') stopWatchIfIdle();
 }
@@ -1180,7 +1185,7 @@ async function init() {
   if (G.ENABLED && G.isJoined()) addGroupToLib().then(() => groupSync(true));
 
   $('btnBuild').onclick = () => { nav('builder'); buildForm() };
-  $('btnFree').onclick = () => { cur = null; nav('mapScreen'); drawRoute(null); drawPark(null); drawPois(false); renderMapUi(); startWatch(); wake(); locate(p => p && enterMode(0), true); toast('מצב מפה. כדי להקליט רכיבה: "● הקלט" בכלים שבצד ימין') };
+  $('btnFree').onclick = () => { cur = null; nav('mapScreen'); drawRoute(null); drawPark(null); drawPois(false); renderMapUi(); { const c = me || home(); if (c) map.setView([c.lat, c.lon], 14, { animate: false }) } startWatch(); wake(); locate(p => p && enterMode(0), true); toast('מצב מפה. כדי להקליט רכיבה: "● הקלט" בכלים שבצד ימין') };
   $('btnRoutes').onclick = () => openList('routes');
   $('btnRides').onclick = () => { nav('ridesScreen'); renderRides() };
   $('btnGroup').onclick = () => groupDialog();
