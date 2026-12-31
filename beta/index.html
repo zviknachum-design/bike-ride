@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>רכיבת שטח</title>
+<meta name="description" content="מפת רכיבת שטח עם מסלולים מוכנים, בניית מסלול, קבוצה וניווט ברכיבה">
+<meta name="theme-color" content="#1f3b2d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="רכיבה">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="app.css?v=7">
+</head>
+<body>
+
+<!-- the map screen (full screen, like the Android ride screen): side tabs, ride-mode button, data panel at the bottom -->
+<section id="mapScreen" class="screen" hidden>
+  <div id="mapWrap"><div id="map"></div></div>
+  <div id="topLine"><span id="routeName"></span><span id="recDot" hidden>● REC</span></div>
+  <button id="modeBtn">◎ מצב רכיבה</button>
+  <div id="offRoute" hidden></div>
+  <button id="toolsTab" class="sideTab right" aria-label="כלים">כלים</button>
+  <div id="tools" class="side right" hidden></div>
+  <button id="setTab" class="sideTab left" aria-label="הגדרות מפה">הגדרות</button>
+  <div id="setTools" class="side left" hidden></div>
+  <button id="sendBtn" class="primary floatBtn" hidden>שלח לקבוצה</button>
+  <div id="dataPanel">
+    <div class="handle"></div>
+    <div id="lookAhead">מחכה לאות GPS...</div>
+    <div id="grid" hidden></div>
+    <canvas id="rideProfile" height="70" hidden></canvas>
+    <div class="credit">© OpenStreetMap contributors</div>
+  </div>
+  <div id="pickBanner" class="banner" hidden><span id="pickText"></span>
+    <button id="pickOk">בחר כאן</button><button id="pickCancel">ביטול</button></div>
+  <div id="crosshair" hidden>＋</div>
+</section>
+
+<!-- home screen -->
+<section id="home" class="screen page">
+  <div class="titleRow"><h1>רכיבת שטח</h1><button id="btnSettings" class="ghost small">הגדרות</button></div>
+  <button id="resumeBar" class="big red" hidden><b>חזרה לרכיבה הפעילה</b><small>ההקלטה והניווט ממשיכים</small></button>
+  <button id="btnBuild" class="big green"><b>בנה לי מסלול</b><small>המסלולים שבאפליקציה</small></button>
+  <div class="two">
+    <label class="big card filebtn"><b>טען GPX</b><small>מקובץ בטלפון</small><input id="gpxFile" type="file" multiple accept=".gpx,application/gpx+xml,application/octet-stream"></label>
+    <button id="btnFree" class="big card"><b>רכיבה חופשית</b><small>מפה בלי מסלול, מקליטים כשרוצים</small></button>
+  </div>
+  <button id="btnRoutes" class="big card"><b>המסלולים שלי</b><small>המסלולים מהדרייב ומה שטענת</small></button>
+  <button id="btnRides" class="big card"><b>הרכיבות שלי</b><small>הקלטות: צפייה, שיתוף וייצוא GPX</small></button>
+  <button id="btnGroup" class="big card"><b>הקבוצה</b><small>מסלולים משותפים עם החברים</small></button>
+  <button id="mapLine" class="mapLine"></button>
+  <p id="verLine" class="tiny"></p>
+</section>
+
+<!-- route list ("המסלולים שלי"), also for picking a route to send to the group -->
+<section id="listScreen" class="screen page" hidden>
+  <div class="titleRow"><button class="back" data-back aria-label="חזרה">→</button><h1 id="listTitle">המסלולים שלי</h1></div>
+  <p id="listHint" class="muted" hidden>לחיצה על מסלול פותחת אותו. בוחרים מאיפה יוצאים, ואז "שלח לקבוצה".</p>
+  <input id="search" type="search" placeholder="חיפוש לפי שם או אזור">
+  <div id="routeList"></div>
+</section>
+
+<!-- recorded rides -->
+<section id="ridesScreen" class="screen page" hidden>
+  <div class="titleRow"><button class="back" data-back aria-label="חזרה">→</button><h1>הרכיבות שלי</h1></div>
+  <div id="ridesList"></div>
+</section>
+
+<!-- route builder ("בנה לי מסלול") -->
+<section id="builder" class="screen page" hidden>
+  <div class="titleRow"><button class="back" data-back aria-label="חזרה">→</button><h1>בנה לי מסלול</h1></div>
+  <p class="muted">מהשבילים שבמפה, עם עדיפות לשבילים של המסלולים המוכרים.</p>
+  <div id="form"></div>
+  <div id="results"></div>
+</section>
+
+<!-- settings -->
+<section id="settings" class="screen page" hidden>
+  <div class="titleRow"><button class="back" data-back aria-label="חזרה">→</button><h1>הגדרות</h1></div>
+  <div id="settingsList"></div>
+</section>
+
+<div id="dialog" class="modal" hidden>
+  <div class="card">
+    <h3 id="dlgTitle"></h3>
+    <div id="dlgText"></div>
+    <div id="dlgBody"></div>
+    <div class="col" id="dlgBtns"></div>
+  </div>
+</div>
+<div id="toast" hidden></div>
+<div id="loading">טוען מסלולים…</div>
+
+<script src="vendor/leaflet.js"></script>
+<script src="vendor/maplibre-gl.js"></script>
+<script src="vendor/leaflet-maplibre-gl.js"></script>
+<script type="module" src="js/app.js?v=7"></script>
+</body>
+</html>
